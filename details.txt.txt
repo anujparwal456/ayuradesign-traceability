@@ -1,0 +1,1195 @@
+Ayura — Complete Project Specification
+ **End-to-end blockchain traceability + AI for Ayurvedic herbs**
+ *(Revised: includes Consumer Feedback, Final Quality Test; excludes autonomous agentic AI.
+ Designed for final build; also supports a 3-day prototype path.)*--
+Table of Contents
+ 1. Overview & Goals
+ 2. Actors & Roles
+ 3. High-level Architecture
+ 4. Functional Requirements (features)
+ 5. Data Models (JSON schemas)
+ 6. REST API Specification (FastAPI)
+ 7. Blockchain Design & Smart Contracts (chaincode)
+ 8. Frontend: Farmer App (React Native) — detailed screens & flows
+ 9. Frontend: Web Portal (React.js) — hub, lab, manufacturer, regulator, consumer
+ 10. Backend: FastAPI — detailed services, modules & logic
+ 11. AI Components — TFLite herb ID & GenAI consumer chat & farmer advisory
+ 12. Offline & Sync Logic (farmer app & SMS fallback)
+ 13. Payment Flow & Rules (70/30, lifespan rule)
+ 14. QR & Provenance Bundle Design
+ 15. Security, Identity & Privacy
+ 16. DevOps & Deployment (local to prod)
+ 17. Testing & QA (test cases & metrics)
+ 18. Demo Plans (prototype and final)
+ 19. Sample Mock Data
+ 20. Implementation Checklist & Timeline
+ 21. Appendix: Example code snippets & pseudo-code--
+1. Overview & Goals
+ **Purpose:** A permissioned blockchain system + AI-enabled platform to guarantee provenance,
+ quality and fair payments for Ayurvedic herbs from collector to consumer.
+ **Scope (final product):**- Farmer app for collection events with on-device herb ID.- Hub portal to create batches from CE and initiate payments.- Lab portal to upload quality tests for raw batches and final product.- Manufacturer portal to create final batches and request final quality tests.- Consumer portal to scan final product QR and file feedback.- Hyperledger Fabric permissioned ledger with chaincode enforcing harvest rules, payments and
+ provenance.- Backend orchestration, file storage, AI services, and payment integration.
+ **Important constraints:** No agentic (autonomous) AI actions — decisions are rule-based and
+ require human/admin sign-off where appropriate.--
+2. Actors & Roles- **Farmer (Collector)** — registers, uploads herb photo, captures GPS, submits CE.- **Collection Hub Operator** — reviews CEs, creates batches (BagEvent), stores/ships material.- **Laboratory Technician** — runs tests on batches and final products, uploads reports.- **Manufacturer** — creates final product batches, arranges final QA, packages product with QR.- **Regulator (AYUSH/NMPB)** — views compliance, accepts/rejects permits, triggers recalls.- **Consumer** — scans QR, views provenance, reports issues via feedback.- **Payment Gateway** — executes UPI/Razorpay transactions as instructed.- **Admin** — system admin for RBAC, onboarding organizations.--
+3. High-level Architecture
+ Layers:- **Frontend:** React Native (Farmer App), React.js (Web Portal + Consumer Portal)- **Backend:** FastAPI (Python) — exposes REST APIs, coordinates blockchain, AI, storage,
+ payments.- **Blockchain:** Hyperledger Fabric (nodes per org, chaincode in Node.js / TypeScript).- **Databases/Storage:** MongoDB Atlas (metadata), Firebase Storage (images/reports), optional
+ vector DB for RAG.- **AI Services:** TensorFlow Lite (on-device), TensorFlow server (optional), GenAI (GPT/Llama)
+ via RAG for chat.- **Other services:** Firebase Auth, Razorpay/UPI, SMS provider (MSG91/Gupshup), QR
+ generation services.
+ (Include diagram: Farmer App ↔ FastAPI ↔ Fabric SDK ↔ Fabric Network; Files → Firebase; AI
+ Services; Web Portal.)--
+4. Functional Requirements (features)
+ **Core flows**- Farmer: register/login → capture photo+GPS → TFLite predicts herb → submit CE → CE stored
+ on ledger (hash + file in storage) → CE QR returned.- Hub: view submitted CEs → select multiples → create Batch (BagEvent) → Batch stored on
+ ledger → partial (70%) payment release.- Lab (raw batch): upload QualityTest for Batch → PASS/FAIL recorded, report stored in Firebase,
+ hash on ledger.- Manufacturer: select PASS batches → create FinalBatch (FinalProductEvent) → request
+ FinalQualityTest.- Lab (final product): upload FinalQualityTestEvent → PASS/FAIL → if PASS → product marked
+ sellable.- Consumer: scan FinalBatch QR → view provenance bundle; if issue → submit FeedbackEvent
+ (flag).- Regulator: view flagged items, audit proofs, recall unsafe batches.
+ **Administrative & supporting**- Role-based access control.- Offline-first farmer app with sync & SMS fallback.- QR generation and retrieval.- Payment orchestration with fail-safe rules.- Audit logs & reporting.- Admin dashboard for analytics.
+--
+5. Data Models (JSON schemas)
+ CollectionEvent
+ ```json
+ {
+ "ceId": "CE-20250916-0001",
+ "farmerId": "F-001",
+ "farmerName": "Ram Kumar",
+ "speciesPredicted": "Withania somnifera",
+ "speciesConfidence": 0.92,
+ "photoUrl": "https://firebase/...jpg",
+ "photoHash": "sha256:abcd...",
+ "gps": {"lat": 23.45, "lon": 77.21},
+ "timestamp": "2025-09-16T10:22:00Z",
+ "status": "SUBMITTED"
+ }
+ ```
+ BatchEvent
+ ```json
+ {
+ "batchId": "BATCH-0001",
+ "createdBy": "HUB-01",
+ "collectionIds": ["CE-20250916-0001","CE-20250916-0002"],
+ "weightKg": 100,
+ "storageCondition": "dry",
+ "qrId": "QR-BATCH-0001",
+ "timestamp": "2025-09-17T10:00:00Z",
+ "status": "CREATED"
+ }
+ ```
+ QualityTestEvent (raw & final)
+ ```json
+ {
+ "testId":"QT-1001",
+ "batchId":"BATCH-0001",
+ "labId":"LAB-01",
+ "testType":"RAW"|"FINAL",
+ "moisturePercent":10.2,
+ "pesticidePass":true,
+ "dnaMatch":true,
+ "microbialPass":true,
+ "reportUrl":"https://firebase/report.pdf",
+ "reportHash":"sha256:abcd..",
+ "timestamp":"2025-09-18T13:00:00Z",
+"status":"PASS"
+ }
+ ```
+ FinalBatchEvent
+ ```json
+ {
+ "finalBatchId":"FB-1001",
+ "manufacturerId":"MFG-01",
+ "inputBatchIds":["BATCH-0001","BATCH-0002"],
+ "formulation":"Ashwagandha 500mg capsule",
+ "unitsProduced":5000,
+ "qrId":"QR-FB-1001",
+ "timestamp":"2025-09-20T09:00:00Z",
+ "status":"PENDING_FINAL_TEST"
+ }
+ ```
+ PaymentEvent
+ ```json
+ {
+ "paymentId":"P-1001",
+ "farmerId":"F-001",
+ "batchId":"BATCH-0001",
+ "amount":7000,
+ "stage":"UPFRONT","FINAL",
+ "status":"RELEASED",
+ "timestamp":"2025-09-17T10:05:00Z"
+ }
+ ```
+ FeedbackEvent (consumer)
+ ```json
+ {
+ "feedbackId":"FBK-9001",
+ "qrId":"QR-FB-1001",
+ "consumerId":null,
+ "reason":"Sold without final test",
+ "details":"Found product on shelf with no final test certificate",
+ "timestamp":"2025-09-25T12:00:00Z",
+ "status":"SUBMITTED"
+ }
+ ```--
+6. REST API Specification (FastAPI)
+ Use OpenAPI/Swagger. Provide JWT-based auth.
+ **Auth**
+- `POST /auth/register` → {name, phone, role} → {userId}- `POST /auth/login` → {phone,password} → {token}
+ **Farmer**- `POST /farmer/collection` (multipart: photo, farmerId, gpsLat, gpsLon, timestamp,
+ speciesPredicted?) → `{ceId, qrUrl}`- `GET /farmer/collections?farmerId=...` → list CE- `GET /farmer/collection/{ceId}` → CollectionEvent JSON
+ **Hub**- `GET /hub/collections?status=SUBMITTED` → list available CE for hub- `POST /hub/create-batch` → {hubId, collectionIds[], weightKg, storageCondition} → `{batchId,
+ qrUrl}`- `GET /hub/batch/{batchId}` → BatchEvent JSON
+ **Lab**- `POST /lab/upload-test` → {batchId, labId, testType, results, reportFile} → `{testId}`- `GET /lab/tests?batchId=...` → list tests
+ **Manufacturer**- `GET /manufacturer/available-batches` → list PASS batches- `POST /manufacturer/create-final` → {manufacturerId, inputBatchIds[], formulation, units} →
+ `{finalBatchId, qrUrl}`- `POST /manufacturer/request-final-test` → {finalBatchId, labId}
+ **Provenance & Consumer**- `GET /provenance/qr/{qrId}` → returns Provenance bundle for that QR (CEs, Batches, Tests,
+ FinalBatch)- `POST /provenance/feedback` → submit FeedbackEvent
+ **Payment**- `POST /payments/trigger` → {paymentId, farmerId, amount, stage} (internal / triggered by
+ chaincode events)- `GET /payments/{farmerId}` → payment history
+ **Admin / Regulator**- `GET /audit/events` → ledger-backed events (with filters)- `POST /regulator/recall` → {batchOrFinalId, reason}--
+7. Blockchain Design & Smart Contracts (Chaincode)
+ Platform: **Hyperledger Fabric**. Chaincode language: **Node.js / TypeScript**.
+ Network topology (recommended)- Orgs: FarmersCoop, HubOrg, LabOrg, MfgOrg, RegulatorOrg- Peers: at least 1 peer per org- Ordering: Raft cluster (3 nodes)- CA: per org- Channel: `supplychainchannel`- State DB: CouchDB for rich queries
+ Chaincode Contracts (7+)
+1. **CollectionContract**- `CreateCollectionEvent(ctx, ce)` — validate farmer identity & data; write CE to ledger; emit
+ `CollectionCreated`.- `GetCollectionEvent(ctx, ceId)`
+ 2. **BatchContract**- `CreateBatch(ctx, batch)` — validate CE existence & status; update CE->batch linkage; write
+ Batch; emit `BatchCreated`.- `GetBatch(ctx, batchId)`
+ 3. **QualityTestContract**- `AddQualityTest(ctx, test)` — lab-only; attach test to batch or finalBatch; emit `QualityTestAdded`.- `GetQualityTests(ctx, batchId)`
+ 4. **PaymentContract**- `TriggerUpfrontPayment(ctx, batchId)` — called on batch creation; transfer instruction for 70% to
+ farmer.- `TriggerFinalPayment(ctx, batchId)` — called when final quality test passes; checks lifespan rules.- `DisputePayment(ctx, batchId, reason)`
+ 5. **FinalBatchContract**- `CreateFinalBatch(ctx, finalBatch)` — manufacturer-only; link input batches and create finalBatch.
+ 6. **FinalQualityTestContract**- `AddFinalQualityTest(ctx, test)` — lab-only; set final product status PASS/FAIL.
+ 7. **QRProvenanceContract**- `LinkQr(ctx, qrId, resourceId)`- `GetProvenanceByQr(ctx, qrId)` — return ordered events.
+ 8. **FeedbackContract**- `SubmitFeedback(ctx, feedback)` — store consumer feedback event.
+ 9. **RecallContract**- `IssueRecall(ctx, resourceId, reason, regulatorId)` — mark resource recalled; emit `RecallIssued`.
+ Notes on chaincode design- Use world state keys like `CE::{ceId}`, `BATCH::{batchId}`, `FINAL::{finalBatchId}` for clarity.- Keep event payloads small; store large files in Firebase and store hashes on-chain.- Use attribute-based access control: check invoker's org and role via certificate attributes.--
+8. Frontend: Farmer App (React Native) — Detailed
+ Tech- **React Native** (Expo recommended for rapid dev)- **Storage**: AsyncStorage or SQLite (react-native-sqlite-storage)- **Camera**: expo-camera / react-native-image-picker- **Location**: expo-location / react-native-geolocation-service- **TFLite**: use react-native-tflite or run inference via native module- **Networking**: axios / fetch- **Auth**: Firebase Auth (phone OTP) or backend JWT
+ Screens & Components (must-have)
+ 1. **AuthScreen** — register/login (phone OTP or email)
+ 2. **HomeScreen** — buttons: Upload, My Collections, Advisory
+3. **UploadScreen**- Camera capture or gallery selection- Show GPS coords (allow manual correct)- Run TFLite inference -> show species + confidence- Inputs: quantity, notes- Submit button (stores to local DB if offline)
+ 4. **ConfirmScreen**- Shows CE-ID and QR (after successful sync)- Share / Save QR
+ 5. **MyCollections**- List of local CE with sync status- Retry sync option
+ 6. **AdvisoryChat** (optional)- Chat UI connecting to GenAI (RAG + demand forecast)
+ Offline-first behavior- **Local DB** schema: submissions table with `localId, imagePath, gps, prediction, confidence,
+ timestamp, syncStatus`- Background sync worker checks connectivity, uploads images to Firebase, then posts to backend
+ `POST /farmer/collection`.- On success: update local record with server `ceId`, set `syncStatus=SYNCED`.--
+9. Frontend: Web Portal (React.js) — Detailed
+ Tech- **React.js** (Create React App / Next.js)- **UI**: Tailwind CSS / Material UI / Chakra UI- **Maps**: Google Maps JS API for GPS display- **QR scanning**: use camera via `react-qr-reader` or allow manual paste- **Auth**: Firebase Auth or backend JWT- **State**: Redux / Context API
+ Role pages & key UI flows
+ Hub Dashboard (primary)- **Collections List**: table with CE rows (photo thumbnail, farmer, gps village, species, time, select
+ checkbox)- **Create Batch**:- Multi-select multiple CE rows- Click "Create Batch" → open modal:- auto-calc total weight; fields: bag ID, storage conditions, notes- "Preview" page lists CE included- Confirm → call `POST /hub/create-batch`- On success: show Batch QR, status, and payment event triggered (UPFRONT release)- **Batch List**: show status, quality tests, linked final batches
+Lab Dashboard- **Pending Samples**: list of batches/finalBatches pending test- **Upload Test**: form to upload PDF, enter metrics (moisture, pesticide results, dna match)- **Test History**
+ Manufacturer Dashboard- **Available Batches**: list only batches with PASS raw tests- **Create Final Batch**:- Select multiple batches- Enter formulation details, units produced, packaging details- Confirm → `POST /manufacturer/create-final` → get FinalBatch QR- Option: "Request Final Test" (sends sample to selected lab)
+ Regulator Dashboard- **Flagged Products**: list consumer feedback- **Audit Logs**: view chain events, filter by geofence or collector- **Recall Controls**: issue recall (block product QR)
+ Consumer Provenance Page- **Scan QR** or paste QR ID- Show timeline: CE(s) → Batch → Raw Quality Test → Final Batch → Final Quality Test- Show farmer profile (light), map pins, lab reports (download)- **Report Issue** button → opens Feedback form (reason + details) → stores FeedbackEvent- **Chat**: "Ask about this product" → opens GenAI RAG chat (context = provenance bundle)--
+10. Backend: FastAPI — Modules & Logic
+ Project structure (suggested)
+ ```
+ /app
+ main.py
+ routers/
+ auth.py
+ farmer.py
+ hub.py
+ lab.py
+ manufacturer.py
+ provenance.py
+ payments.py
+ admin.py
+ services/
+ storage_service.py # firebase interactions
+ blockchain_adapter.py # fabric SDK wrapper OR mock ledger
+ ai_service.py # prediction + genai orchestration
+ payment_service.py # razorpay integration
+sync_service.py # sms fallback handler
+ models/
+ pydantic schemas
+ utils/
+ qr_generator.py
+ hash_util.py
+ ```
+ Key backend responsibilities- **Authentication** & RBAC- **File uploads** to Firebase & compute file hash- **Blockchain adapter**: interface to submit transactions to Fabric. For prototype, implement mock
+ ledger that writes append-only JSON with SHA256 chaining.- **AI endpoints**: wrap server-side TF model (if used) & GenAI RAG pipeline- **Payment orchestration**: listen to chaincode events (or simulate), call Razorpay/UPI APIs- **Notification & SMS** via provider- **Provenance assembly**: aggregate events for `GET /provenance/qr/{id}`--
+11. AI Components
+ 11.1 Herb Identification (Farmer App)- **Option A (recommended prototyping):** Mock classifier or lightweight TFLite trained on small
+ dataset of target herbs (Ashwagandha, Tulsi, Amla, etc.)- **Option B (production):** Train small CNN, convert to `.tflite`, optimize with quantization.
+ **Flow**: image → preprocess → TFLite inference → `{label, confidence}`. If confidence <
+ threshold, mark "low_confidence" and optionally upload to server for manual verification.
+ 11.2 Farmer Advisory (GenAI light)- Use demand-forecasting model (Prophet/ARIMA) on aggregated scan/order data.- Advisory responses can be generated by simple templates + numeric forecasts (no agentic
+ automation).
+ 11.3 Consumer Chat (GenAI via RAG)- Retrieval: get provenance bundle (events + reports). Convert into short documents (one doc per
+ event).- Embed docs into a vector DB (Pinecone/Weaviate) or do local retrieval from Mongo (simple).- Query LLM (OpenAI/GPT or local Llama2) with system prompt to answer using only provided
+ docs; include citations of event IDs.- Ensure hallucination constraints: do not answer beyond available data; respond "Data not
+ available" if missing.--
+12. Offline & Sync Logic (Farmer App + SMS fallback)
+Local DB & Sync- Store submissions locally with `syncStatus: PENDING` and `localId`.- Sync worker:- Check connectivity- Upload photo to Firebase -> get URL + hash- POST /farmer/collection -> get ceId- Update local record -> `syncStatus: SYNCED`- Retry on failure with exponential backoff.- UI shows sync queue, last sync timestamp.
+ SMS Fallback- Farmer can send minimal SMS format: `FID|LAT|LON|SPEC_CODE|TS`- SMS gateway (MSG91/Gupshup) forwards to backend webhook- Backend creates provisional CE with `submittedVia: SMS` and `status: PROVISIONAL` for Hub
+ validation (Hub must attach photo when receiving batch).--
+13. Payment Flow & Rules (70/30, lifespan rule)
+ **Rules**- On Batch creation by Hub: **release 70%** of farmer's due for included CE(s).- On FinalQualityTest PASS: **release remaining 30%** to respective farmers (split by
+ contribution).- On FinalQualityTest FAIL: final payment withheld; if failure is caused by hub delay (exceeds herb
+ lifespan), PaymentContract logic can be used to release final payment to farmers (after evidence &
+ manual/regulator adjudication).
+ **Implementation**- Chaincode emits `PaymentEvent` which backend listens to and calls payment API.- Maintain escrow or platform wallet if needed; otherwise call Razorpay to trigger transfer directly
+ (ensure KYC).- All payment attempts and statuses are stored as `PaymentEvent` on-chain and in MongoDB for
+ analytics.--
+14. QR & Provenance Bundle Design
+ **QR format**- Encodes a short `qrId` or direct URL: `https://app.domain/prov/`- `qrId` maps to a resource (CE, Batch, FinalBatch)
+ **Provenance bundle**- JSON with ordered events:- `collections[]` (CE records)- `batches[]` (BatchEvents)- `qualityTests[]` (raw & final)- `finalBatches[]`- `feedback[]` (if any)- Include file URLs for reports, and file hashes (verify with stored hash)
+--
+15. Security, Identity & Privacy- **Identity:** Fabric CA for certs (production). For prototype: JWT with roles.- **RBAC:** Enforce at backend & chaincode level.- **Encryption:** TLS for transport; files encrypted at rest (Firebase set)- **PII minimization:** store minimal farmer info public; show region grouping rather than exact
+ coords to consumers- **Audit logs:** every transaction, API call logged with requestor ID--
+16. DevOps & Deployment
+ **Local dev**- Docker Compose for backend, MongoDB, mock ledger, frontend dev servers- Use environment variables for service keys
+ **Production**- Containerize components (Docker)- Hyperledger Fabric deployed on VMs or k8s (recommended k8s + Helm charts)- Use managed DB (MongoDB Atlas), Firebase for storage- CI/CD: GitHub Actions -> build -> push image -> deploy to staging/prod- Monitoring: Prometheus / Grafana; logs to ELK or Datadog--
+17. Testing & QA
+ **Functional tests**- API tests for all endpoints (pytest)- UI smoke tests (Playwright / Cypress)
+ **Blockchain tests**- Chaincode unit tests (Mocha/Jest for JS chaincode)- End-to-end invoke & query with simulated identities
+ **AI tests**- Classification accuracy metrics (precision/recall per herb class)
+ **Performance**- Throughput benchmark for chain transactions (~transactions/sec)
+ **Security**- Penetration tests, auth tests, role escalation checks--
+18. Demo Plans
+ PPT-round (prototype, 3-day friendly)- Implement Farmer app (photo+mock TFLite), Mock ledger (append-only JSON), Web Hub portal
+ (create batch), Consumer portal (scan batch QR).
+- Skip Fabric & real payments. Demonstrate CE->Batch->Consumer flow.
+ Final-round (full product)- Deploy Fabric network (multi-org), chaincode, integrate Razorpay, integrate TFLite, RAG chatbot,
+ SMS fallback, and regulator dashboard.--
+19. Sample Mock Data
+ (Provide JSON files with 3 CE, 1 Batch, 1 FinalBatch, 1 QualityTest, 1 FeedbackEvent)- CE-001: Farmer Ram, Ashwagandha, coords, photoHash...- CE-002: Farmer Sita, Ashwagandha...- BATCH-001: includes CE-001 & CE-002- QT-001: raw batch PASS- FB-001: final batch PENDING -> final test PASS -> mark sellable--
+20. Implementation Checklist & Timeline (suggested)
+ **Phase 0 (1-2 days)** — Prototype for PPT:- Backend skeleton (FastAPI), mock ledger- Farmer app basic (upload + mock predict)- Hub portal basic (create batch + QR generation)- Consumer page (show provenance)- Demo script & mock data
+ **Phase 1 (2-3 weeks)** — Full features:- Implement chaincode & deploy Fabric network (1 week)- Integrate Fabric SDK with backend, chaincode tests (3-5 days)- Lab & manufacturer portal + final quality test flow (3-5 days)- Payments integration + test payment flows (2-3 days)- TFLite training & integration (3-7 days)- GenAI RAG consumer chat + farmer advisory (3-7 days)- Offline & SMS fallback, QA, security hardening (ongoing)--
+21. Appendix: Example Code Snippets & Pseudocode
+ (Include small examples: FastAPI route for POST /farmer/collection, mock ledger append function,
+ Node.js chaincode skeleton functions, QR generation snippet.)
+ FastAPI sample: POST /farmer/collection (sketch)
+ ```python
+ from fastapi import FastAPI, File, UploadFile, Form
+ app = FastAPI()
+ @app.post("/farmer/collection")
+ async def create_collection(farmerId: str = Form(...), gpsLat: float = Form(...),
+gpsLon: float = Form(...), photo: UploadFile = File(...)):
+ 1. save photo to storage (firebase) -> photoUrl
+ 2. compute photoHash
+ 3. create CE object, append to mock ledger (or call
+ fabric)
+ 4. return ceId and qrUrl
+ ...
+ ```
+ Mock ledger append (sketch)
+ ```python
+ import json, hashlib, time
+ def append_ledger(record, ledger_path="ledger.json"):
+ with open(ledger_path,"r+") as f:
+ ledger = json.load(f)
+ prev_hash = ledger["lastHash"]
+ record_str = json.dumps(record, sort_keys=True)
+ record_hash = hashlib.sha256((record_str+prev_hash).encode()).hexdigest()
+ record["hash"] = record_hash
+ ledger["entries"].append(record)
+ ledger["lastHash"] = record_hash
+ f.seek(0); json.dump(ledger, f, indent=2)
+ return record
+ ```--
+Closing notes
+ This document is intentionally detailed and prescriptive so an AI code generator or a developer
+ team can implement the system end-to-end.
+ If you want, I can now:- Export this document as a downloadable Markdown or PDF file, or- Generate specific starter code (FastAPI skeleton, React Native upload screen, mock ledger) to
+ feed into an AI code generator.
+ Tell me which artifact you want next (e.g., `generate FastAPI skeleton` or `export Markdown file`).
+
+
+
+
+Web App — Complete Build Spec (end-to-end, frontend-focused + blockchain integration)
+
+
+---
+
+Quick overview (one-line)
+
+A single React.js role-based web app that lets Hubs, Manufacturers, Labs, Regulators and Consumers view/act on supply-chain events; the frontend calls FastAPI backend; backend stores metadata in MongoDB + files in Firebase; backend submits/queries transactions on Hyperledger Fabric (via a Node.js Fabric gateway service) and returns results to UI.
+
+
+---
+
+Table of Contents (this answer)
+
+1. Overall architecture & integration pattern
+
+
+2. How blockchain fits end-to-end (detailed transaction lifecycle)
+
+
+3. API contract (full endpoints, request/response JSON schemas)
+
+
+4. Database collections & schema (MongoDB)
+
+
+5. Frontend: folder structure, shared components, design system, global state
+
+
+6. Frontend screens — detailed UI, fields, component behavior, validations, UX notes
+
+
+7. Frontend → backend interactions & flow examples (with payloads)
+
+
+8. Backend composition & blockchain adapter options (detailed)
+
+
+9. Smart contract invocation examples (payloads, expected events, error cases)
+
+
+10. Security, auth, RBAC, CORS and certificate notes
+
+
+11. File handling, QR generation & display flow
+
+
+12. Testing & QA checklist (end-to-end test cases)
+
+
+13. DevOps / deployment best practices (frontend & backend + Fabric notes)
+
+
+14. Sample mock data & acceptance criteria
+
+
+15. Step-by-step build plan (what to implement first)
+
+
+
+
+---
+
+1 — Overall architecture & integration pattern (diagram in words)
+
+Frontend (React.js role-based app) ↕ HTTPS (JWT / Firebase token) Backend (FastAPI) • File storage ↔ Firebase Storage • Metadata ↔ MongoDB Atlas • Payment orchestration ↔ Razorpay/UPI APIs • SMS ↔ MSG91/Gupshup ↕ (internal) REST or gRPC Fabric Gateway Service (Node.js) ↕ Fabric Network (peers / orderer / CAs) Chaincode (Node.js/TS) installed on peers Ledger (blocks + world state/CouchDB)
+
+Notes: Frontend never calls Fabric directly. Backend coordinates and may call a dedicated Fabric gateway microservice (Node.js) to sign/submit transactions. This reduces complexity in Python.
+
+
+---
+
+2 — How blockchain fits (detailed transaction lifecycle)
+
+1. User action (Hub clicks Create Batch).
+
+
+2. Frontend calls POST /hub/create-batch with batch payload.
+
+
+3. Backend (FastAPI) does pre-validation and stores Batch metadata in MongoDB with status = PENDING_CHAIN.
+
+
+4. Backend sends a request to the Fabric Gateway service:
+
+HTTP POST /fabric/submit with {chaincode: "BatchContract", fn: "CreateBatch", args: [batchPayloadAsJSON] }
+
+
+
+5. Fabric Gateway uses fabric-network SDK:
+
+Build transaction proposal.
+
+Send proposal to endorsing peers.
+
+Receive endorsements.
+
+Submit transaction to ordering service.
+
+Wait for commit events.
+
+
+
+6. On commit success, Fabric Gateway returns {txId, blockNumber, committed: true} and the chaincode response (e.g., stored batchId).
+
+
+7. Backend updates MongoDB record: status = ON_CHAIN, stores txId, blockNumber, and emits event (websocket) to frontend.
+
+
+8. Frontend receives update, shows Batch QR and On-chain confirmed status.
+
+
+
+Failure modes:
+
+Endorsement failure → return error to backend → set status = CHAIN_ERROR with reason.
+
+Timeout or ordering failure → retry policy: gateway may retry or backend can queue for retry.
+
+
+Important fields stored on-chain (but keep heavy files off-chain):
+
+Key: BATCH::{batchId}
+
+Value (JSON): minimal metadata: {batchId, hubId, ceIds[], timestamp, photoHash(s), status}
+
+Files (photos, PDF reports) remain in Firebase; store only file hashes on chain.
+
+
+
+---
+
+3 — API Contract (complete)
+
+(Include validation rules, field types, and example bodies.)
+
+All endpoints require JWT in Authorization: Bearer <token> (token validated by FastAPI via Firebase or internal auth).
+
+Auth
+
+POST /auth/login — (optionally handled by Firebase). Returns JWT and role.
+
+GET /auth/me — returns user profile.
+
+
+Hub endpoints
+
+GET /hub/collections?status=SUBMITTED&limit=50&offset=0
+
+Response: [{ceId, farmerId, species, gps:{lat,lon}, photoThumbUrl, timestamp, status}]
+
+
+POST /hub/create-batch
+
+Body:
+
+
+
+{
+  "hubId": "HUB-01",
+  "collectionIds": ["CE-001","CE-002"],
+  "weightKg": 45.0,
+  "storageCondition": "dry",
+  "notes": "hand-sorted",
+  "photos": ["https://firebase/.../batch_photo.jpg"]
+}
+
+Response:
+
+
+{
+  "success": true,
+  "batchId": "BATCH-0001",
+  "txId": "a9b8c7",
+  "qrUrl": "https://.../qr/BATCH-0001.png"
+}
+
+GET /hub/batch/{batchId} → full BatchEvent JSON (also includes onChain: true/false, txId).
+
+
+Manufacturer endpoints
+
+GET /manufacturer/available-batches?status=RAW_PASS
+
+POST /manufacturer/create-final
+
+Body:
+
+
+
+{
+  "manufacturerId": "MFG-01",
+  "inputBatchIds": ["BATCH-0001","BATCH-0002"],
+  "formulation": "Ashwagandha 500mg Capsule",
+  "unitsProduced": 5000,
+  "packagingDetails": {"type":"bottle","unitsPerPack":60},
+  "notes": ""
+}
+
+Response: {finalBatchId, txId, qrUrl}
+
+
+Lab endpoints
+
+POST /lab/upload-test
+
+multipart: productId, labId, testType ("RAW"|"FINAL"), moisture, pesticidePass, dnaMatch, reportFile
+
+Backend uploads file, computes hash; calls Fabric chaincode AddQualityTest.
+
+Response: {testId, txId}
+
+
+
+Consumer endpoints
+
+GET /provenance/qr/{qrId}
+
+Response: Provenance bundle in chronological order:
+
+
+
+{
+  "qrId": "QR-FB-1001",
+  "finalProduct": {...},
+  "batches": [...],
+  "collections": [...],
+  "qualityTests": [...],
+  "txIds": [...],
+  "fileUrls": [...]
+}
+
+POST /consumer/feedback
+
+Body: {qrId, reason, details, contact (optional)}
+
+Response {feedbackId, status: SUBMITTED}
+
+
+
+Admin / Regulator
+
+GET /audit/events?from=&to=&type=... → returns ledger events (pulled from Fabric Gateway or MongoDB mirror).
+
+POST /regulator/recall — {resourceId, resourceType, reason}
+
+
+
+---
+
+4 — Database schemas (MongoDB collection documents)
+
+Use consistent _id fields and indexes.
+
+users
+
+{
+  "_id":"U-001",
+  "name":"Hub Operator",
+  "role":"HUB",
+  "orgId":"HUB-01",
+  "contact": {"phone":"+91...", "email":"..."},
+  "createdAt":"...T..."
+}
+
+collection_events
+
+{
+  "_id":"CE-001",
+  "farmerId":"F-001",
+  "species":"Withania somnifera",
+  "gps": {"lat":26.9,"lon":75.8},
+  "photoUrl":"https://firebase/..",
+  "photoHash":"sha256:...",
+  "timestamp":"2025-09-16T10:22:00Z",
+  "status":"SUBMITTED",
+  "onChain": false,
+  "txId": null
+}
+
+batches
+
+{
+  "_id":"BATCH-0001",
+  "hubId":"HUB-01",
+  "collectionIds":["CE-001","CE-002"],
+  "weightKg":45,
+  "storageCondition":"dry",
+  "photos":["https://..."],
+  "createdAt":"...",
+  "status":"CREATED",
+  "onChain": true,
+  "txId": "a9b8c7",
+  "qrUrl":"https://..."
+}
+
+final_products, quality_tests, payments, feedback similarly.
+
+Indexes: create indexes on collection_events.status, batches.hubId, final_products.status, and feedback.status for quick querying.
+
+
+---
+
+5 — Frontend details (very granular)
+
+Tech choices
+
+React.js (Vite or Next.js; Vite recommended for SPA).
+
+UI: Tailwind CSS + shadcn/ui components for consistency.
+
+State: React Query (for server state + caching) + Zustand (or Redux) for local UI state.
+
+Forms: React Hook Form + Zod for validation.
+
+Routing: React Router.
+
+Notifications: WebSocket via socket.io-client or native WebSocket.
+
+
+Folder structure
+
+/web-app
+  /src
+    /api             # API client wrappers (axios)
+    /components
+      /common
+      /hub
+      /manufacturer
+      /lab
+      /regulator
+      /consumer
+    /hooks
+    /pages
+      /auth
+      /hub
+      /manufacturer
+      /lab
+      /regulator
+      /consumer
+    /contexts
+    /styles
+    /utils
+    main.jsx
+
+Shared UI components (implement these and reuse)
+
+DataTable (supports selection & server-side pagination)
+
+BatchCreateModal (used by Hub & Manufacturer)
+
+ProvenanceTimeline (timeline of events)
+
+QrViewer (displays and downloads QR)
+
+MapPin / MapViewer (Google Maps embed)
+
+FileUploader (supports drag & drop, preview)
+
+NotificationCenter (realtime list)
+
+ConfirmDialog (confirmation modals)
+
+RoleGuard (HOC to render based on user role)
+
+
+Global state & query behavior
+
+Use React Query for:
+
+fetching lists (/hub/collections)
+
+mutation hooks for create batch, create final
+
+query invalidation strategy (invalidate relevant lists after writes)
+
+
+Use WebSocket to receive events like batchCreated, txConfirmed and show to user in NotificationCenter.
+
+
+
+---
+
+6 — Frontend screens — exact UI and interaction details
+
+I’ll describe the Hub Create Batch and Consumer Scan flows in full as examples; other flows are similar.
+
+Hub: Create Batch screen (step-by-step)
+
+1. Page: /hub/create-batch
+
+
+2. Top bar: Search CE by ID | Filters (species, farmer, date-range)
+
+
+3. Left pane: DataTable of available CE (rows with checkbox)
+
+Columns: checkbox, CE-ID (clickable), Farmer name, Species, Photo thumb, GPS (village only), Timestamp
+
+Pagination: server-side; limit & offset query params in API.
+
+
+
+4. Selection: user selects 2+ CE rows (multi-select).
+
+
+5. Batch Summary panel (right):
+
+Auto compute totalWeight: sum of entered weight per CE (allow override)
+
+Add Batch Photo (FileUploader)
+
+Storage Condition (dropdown: dry/refrigerated)
+
+Notes text area
+
+
+
+6. Validation:
+
+Must select at least one CE.
+
+All selected CEs must be status=SUBMITTED.
+
+If selected CEs are from different species, show warning “multi-species batch — confirm”.
+
+
+
+7. Create Batch button: opens ConfirmModal showing CE list & total weight.
+
+
+8. On Confirm:
+
+UI calls POST /hub/create-batch with payload.
+
+Show spinner and optimistic status Creating → Pending Chain Confirmation.
+
+
+
+9. Backend response:
+
+If success returns batchId, qrUrl, txId. Immediately display QR and a copy/download button.
+
+If backend returns PENDING_CHAIN (gateway queued), show toast “Batch created; awaiting chain confirmation”.
+
+
+
+10. Real-time update:
+
+
+
+When txConfirmed event arrives over WebSocket, update Batch row to status=ON_CHAIN and show txId link.
+
+
+UX notes:
+
+Keep operations idempotent (if user clicks twice, use a dedupe on backend).
+
+Provide a “view history” link to related CEs.
+
+
+Consumer: Scan QR flow
+
+1. Page: /scan
+
+
+2. UI: camera preview + upload option + manual paste of QR ID.
+
+
+3. On scan: call GET /provenance/qr/{qrId}.
+
+
+4. Response: show ProvenanceTimeline:
+
+Top: Product summary (name, manufactured on, lot number)
+
+Timeline items (cards): each card shows event type (CE/BATCH/FINAL/LAB), actor (farmer/hub/lab), timestamp, file links (lab reports), map snippet for CE origin.
+
+
+
+5. Feedback button: Report issue — opens modal with choice dropdown and free-text; on submit POST /consumer/feedback.
+
+
+6. RAG Chat (optional): clicking Ask about this product opens a small chat widget — payload uses the provenance bundle as context.
+
+
+
+UX notes:
+
+Show warnings (e.g., “Final test: PENDING”) prominently if product not certified.
+
+Provide download certificate link if lab report is PASS.
+
+
+
+---
+
+7 — Frontend → backend flow examples (payloads)
+
+Create Batch request (Frontend → FastAPI)
+
+POST /hub/create-batch
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{
+  "hubId":"HUB-01",
+  "collectionIds":["CE-001","CE-002"],
+  "weightKg":45.5,
+  "storageCondition":"dry",
+  "notes":"collected on 2025-09-16",
+  "photos":["https://firebase/.../batch.jpg"]
+}
+
+Success response
+
+{
+  "success": true,
+  "batchId": "BATCH-0001",
+  "onChain": true,
+  "txId": "TX-0xabc",
+  "qrUrl": "https://cdn.../QR-BATCH-0001.png"
+}
+
+Final Product creation (Frontend → FastAPI)
+
+POST /manufacturer/create-final
+{
+  "manufacturerId":"MFG-01",
+  "inputBatchIds":["BATCH-0001"],
+  "formulation":"Ashwagandha Capsule 500mg",
+  "unitsProduced":2000
+}
+
+Lab Report upload (Frontend → FastAPI multipart)
+
+productId, labId, testType, moisturePercent, pesticidePass, reportFile (file)
+
+Backend stores file, computes hash, calls chaincode.
+
+
+
+---
+
+8 — Backend composition & Fabric adapter options (practical)
+
+Components:
+
+FastAPI main app
+
+fabric-gateway service (Node.js) — recommended
+
+MongoDB client
+
+Firebase integration (files + auth token verification)
+
+PaymentService (Razorpay)
+
+Websocket server (socket.io) for real-time events
+
+
+Why a Node.js Fabric Gateway?
+
+Official Fabric SDK support for Node.js (fabric-network) is mature.
+
+No official maintained Python SDK; you can use Node microservice that exposes REST endpoints for:
+
+POST /fabric/submit — submit transaction
+
+GET /fabric/query — query world state
+
+GET /fabric/events — listen or poll events
+
+
+
+Fabric Gateway API example
+
+Request body:
+
+
+{
+  "channel": "supplychainchannel",
+  "chaincode": "batch_cc",
+  "fn": "CreateBatch",
+  "args": [{...batch payload...}]
+}
+
+Gateway returns:
+
+
+{ "committed": true, "txId": "0xabc", "result": {...} }
+
+Alternative: If you must keep Python only, implement chaincode calls via CLI wrapper (sudo peer CLI) which is complex and not recommended.
+
+
+---
+
+9 — Smart contract invocation examples
+
+Chaincode function: CreateBatch(ctx, batchJson)
+
+batchJson minimal fields: batchId, hubId, collectionIds, timestamp, photoHashes
+
+Validation inside chaincode:
+
+Check each CE exists and not already included in a batch.
+
+Enforce geo-fence checks if configured.
+
+
+Emit event: BatchCreated{batchId, hubId, txId}
+
+
+Expected chaincode response
+
+On success: return batchId and maybe world state key
+
+On failure: throw error explaining reason (duplicate CE, CE not exist, policy violation)
+
+
+Backend reaction
+
+On success: update DB, emit websocket event to relevant orgs.
+
+On failure: show meaningful error to frontend: e.g., "CE CE-123 already included in BATCH-001".
+
+
+
+---
+
+10 — Security, auth, RBAC and easy mistakes to avoid
+
+Auth
+
+Use Firebase for user sign-in (phone/email/OTP) or internal auth.
+
+Backend must verify tokens (idToken) with Firebase and then wrap/create own JWT for internal calls.
+
+
+RBAC
+
+Add role claim in JWT: HUB, MANUFACTURER, LAB, REGULATOR.
+
+In frontend, use RoleGuard to hide actions the role can't perform.
+
+In backend, enforce role checks server-side before executing chaincode.
+
+
+Secure Fabric gateway
+
+Gateway service should be only accessible from backend (internal network or IP allowlist).
+
+TLS everywhere. Use Fabric CA to issue identities to orgs; store private keys securely (hardware module or vault).
+
+
+CORS / CSRF
+
+Allow only your domain(s) in CORS in FastAPI.
+
+Use CSRF tokens for forms if serving server-rendered pages (SPA less susceptible).
+
+
+
+---
+
+11 — File handling & QR flow (details)
+
+File handling
+
+Frontend uploads file to backend (FastAPI) or directly to Firebase (recommended to reduce load). If direct to Firebase, return the download URL + metadata to backend to store in DB and include file hash on-chain.
+
+Always compute SHA-256 hash of the file and store that hash in MongoDB and on-chain.
+
+
+QR generation
+
+Backend generates QR PNG/SVG via qrcode lib. The data encoded should be a short id or URL: https://app.domain/prov/QR-BATCH-0001.
+
+QR image stored in CDN or Firebase; frontend displays qrUrl.
+
+
+Provenance bundle
+
+Compose the bundle server-side by joining collection events, batch events, quality tests and final product info.
+
+Structure: minimal duplication (IDs + essential fields) + links to file URLs.
+
+
+
+---
+
+12 — Testing & QA (high priority test cases)
+
+Unit / Integration
+
+API endpoints: create batch, create final product, upload lab report.
+
+DB constraints: CE cannot be in two batches.
+
+File upload + hash correctness.
+
+
+End-to-end
+
+Sequence: farmer CE → hub create batch → manufacturer create final → lab final test → consumer scan.
+
+Chaincode commit confirmation: confirm txId persisted and frontend shows ON_CHAIN.
+
+Payment trigger: simulate PaymentContract event and check database & notification.
+
+
+Security tests
+
+Role escalation: ensure HUB cannot call lab/approve.
+
+Token expiry and invalid token behavior.
+
+
+Performance
+
+Batch creation with 100 CE selected — UI should paginate and backend should handle in reasonable time.
+
+
+
+---
+
+13 — DevOps & deployment notes
+
+Frontend
+
+Build with Vite/Next; host on Vercel/Netlify or S3+CloudFront.
+
+Use environment variables for API URL, Google Maps key, etc.
+
+
+Backend
+
+Containerize (Docker). Use ECS / GKE / AKS.
+
+Expose health endpoints.
+
+Use managed MongoDB Atlas and Firebase.
+
+
+Fabric
+
+For production, deploy Fabric on Kubernetes or VMs with HA ordering (Raft).
+
+Use separate CAs per org; manage certificates via automation (cert-manager).
+
+
+Secrets
+
+Use HashiCorp Vault or AWS Secrets Manager for Fabric MSP keys, payment gateway secrets, etc.
+
+
+
+---
+
+14 — Sample mock data (3 items)
+
+CE example
+
+{
+ "ceId":"CE-001","farmerId":"F-001","species":"Ashwagandha","gps":{"lat":26,"lon":75},"photoUrl":"https://.../1.jpg","timestamp":"2025-09-16T10:22:00Z","status":"SUBMITTED"
+}
+
+Batch example
+
+{
+ "batchId":"BATCH-0001","hubId":"HUB-01","collectionIds":["CE-001","CE-002"],"weightKg":50,"status":"CREATED"
+}
+
+Final product
+
+{"finalBatchId":"FB-001","manufacturerId":"MFG-01","inputBatchIds":["BATCH-0001"],"formulation":"Ashwa 500mg","status":"PENDING_FINAL_TEST"}
+
+
+---
+
+15 — Acceptance criteria (what “done” looks like for Web App)
+
+Hub can select 1..n CE and successfully create a Batch that is recorded on-chain (onChain=true, txId present).
+
+Manufacturer selects ON_CHAIN PASS batches to create Final Product; Final Product appears with QR.
+
+Lab can upload final quality report; on PASS product becomes SELLABLE.
+
+Consumer scans QR and sees complete, ordered provenance, file links, and can raise feedback.
+
+All roles see appropriate data (RBAC enforced).
+
+Backend logs chain txIds and stores file hashes; frontend shows confirmations.
+
+
+
+---
+
+16 — Step-by-step build plan (prioritized)
+
+Phase A — Minimal viable web app (for hackathon / prototype)
+
+1. Build FastAPI basic endpoints & MongoDB collection schemas.
+
+
+2. Build frontend auth + Hub collection listing + Create Batch UI (use mock ledger: append-only JSON with hash).
+
+
+3. Implement QR generation & display.
+
+
+4. Build Consumer provenance page (reads from Mongo).
+
+
+5. Wire up WebSocket notifications via simple server event emitter.
+
+
+6. Demo end-to-end: Farmer CE (mocked), Hub create batch, Consumer scan — explain real Fabric integration in slide.
+
+
+
+Phase B — Full chain & features
+
+1. Implement Node.js Fabric Gateway & simple chaincode (CollectionContract & BatchContract).
+
+
+2. Connect FastAPI to Fabric Gateway; add retry/error handling.
+
+
+3. Implement Manufacturer & Lab flows; add file uploads & hashes to chaincode payloads.
+
+
+4. Implement Payments (simulate first then integrate Razorpay).
+
+
+5. Add Regulator dashboards & Recall flow.
+
+
+6. Performance testing & security hardening.
+
+
+
+
+---
+
+17 — Example code snippets (very small)
+
+React create-batch mutation (pseudo)
+
+const createBatch = async (payload) => {
+  const res = await api.post('/hub/create-batch', payload);
+  if (res.data.onChain) {
+    toast("Batch created and recorded on chain");
+  } else {
+    toast("Batch created; awaiting chain confirmation");
+  }
+};
+
+Backend sequence (FastAPI pseudo)
+
+@app.post("/hub/create-batch")
+def create_batch(payload):
+    # 1. validate payload, ensure CE exists and not in batch
+    batch = mongo.batches.insert_one({...status:"PENDING_CHAIN"})
+    # 2. call fabric gateway
+    resp = requests.post(FABRIC_GATEWAY_URL, json={"fn":"CreateBatch","args":[payload]})
+    if resp.ok and resp.json()["committed"]:
+        mongo.batches.update_one({"_id": batch.inserted_id}, {"$set":{"onChain":True,"txId":resp.json()["txId"], "status":"ON_CHAIN"}})
+        return {"batchId": batchId, "onChain": True, "txId": resp.json()["txId"], "qrUrl": qr}
+    else:
+        mongo.batches.update_one({"_id": batch.inserted_id}, {"$set":{"status":"CHAIN_PENDING"}})
+        return {"batchId": batchId, "onChain": False}
+
+
+---
+
+Final notes & caveats
+
+Frontend must be defensive: show clear status, accept asynchronous nature of blockchain confirmations.
+
+Keep heavy files off-chain (only store hashes on-chain).
+
+Use a Fabric gateway microservice to avoid wrestling with Python Fabric limitations.
+
+Log everything: store chain txId, block number, and error messages in Mongo for auditors.
+
+Design for incremental rollout: prototype with a mock ledger, then replace gateway with real Fabric.
